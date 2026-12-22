@@ -13,7 +13,7 @@ if (kind === 'npm') {
 } else if (kind === 'pnpm') {
   console.log('11.0.0');
 } else if (args.includes('--version')) {
-  console.log('0.2.0-rc.2');
+  console.log('0.3.0-rc.3');
 } else if (args.includes('--from-default-profile')) {
   await mkdir(profileDir);
   await writeFile(join(profileDir,'package.json'),JSON.stringify({name:'fixture-profile',dependencies:{},dsh:{profile:{bundles:[]}}}));

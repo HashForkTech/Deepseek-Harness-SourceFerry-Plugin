@@ -6,7 +6,7 @@
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": ">=24"
+    "node": "^24.22.3 || >=26.13.1"
   },
   "workspaces": [
     "plugins/local-web-search",
@@ -19,12 +19,12 @@
     "uninstall": "node scripts/uninstall.mjs"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-tools": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-web": "0.2.0-rc.2",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-web": "0.3.0-rc.3",
     "yaml": "2.8.1"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-app-boot": "0.2.0-rc.2",
+    "@deepseek-ai/dsh-app-boot": "0.3.0-rc.3",
     "fflate": "0.8.2"
   }
 }

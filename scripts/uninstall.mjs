@@ -95,7 +95,7 @@ export async function main(args=process.argv.slice(2)) {
   for(let i=0;i<args.length;i++) {
     if(args[i]==='--profile') {profile=args[++i];if(!profile) throw new Error('Missing profile.');}
     else if(args[i]==='--dry-run') dryRun=true;
-    else if(['--help','-h'].includes(args[i])) { console.log('Remove only SourceFerry. Stop Harness first.\nUsage: node scripts/uninstall.mjs [--profile SourceFerry] [--dry-run]\nOther plugins and settings are preserved. No full restore or force option. DSH_HOME selects the installation home.');return;}
+    else if(['--help','-h'].includes(args[i])) { console.log('Remove only SourceFerry. Stop Harness first.\nUsage: node scripts/uninstall.mjs [--profile SourceFerry] [--dry-run]\nOther plugins and settings are preserved. Native web search/fetch settings disabled by SourceFerry are restored where the current value still matches what SourceFerry wrote; later user edits are preserved. No full restore or force option. DSH_HOME selects the installation home.');return;}
     else throw new Error('Unknown uninstall option. Only selective removal is supported.');
   }
   const configured=process.env.DSH_HOME?.trim();

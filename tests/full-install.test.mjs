@@ -58,7 +58,7 @@ test('complete installer, repeat install, verification, launcher inheritance and
     LOCAL_WEB_GATEWAY_URL:`http://127.0.0.1:${server.address().port}`,LOCAL_WEB_API_TOKEN:'fixture-only-token',DSH_WEB_SEARCH_PROVIDER:'native-test'};
   const installer=join(root,'scripts','install.mjs');
   try {
-    const installed=await run(process.execPath,[installer],{env,capture:true});
+    const installed=await run(process.execPath,[installer,'--disable-native'],{env,capture:true});
     assert.match(installed.stdout,/Installation complete/);
     assert.equal(await readFile(join(webDir,'package.json'),'utf8'),manifest);
     assert.equal(await readFile(join(webDir,'cordis.patch.yml'),'utf8'),patch);
@@ -66,6 +66,7 @@ test('complete installer, repeat install, verification, launcher inheritance and
     const configPath=join(dshHome,'sourceferry','profiles','SourceFerry','config.json');
     const config=JSON.parse(await readFile(configPath,'utf8'));
     assert.equal(config.env.LOCAL_WEB_API_TOKEN,env.LOCAL_WEB_API_TOKEN);
+    assert.equal(config.keepNative,false);
     if(process.platform!=='win32') assert.equal((await stat(configPath)).mode & 0o777,0o600);
     const updated=await readFile(join(profileDir,'cordis.patch.yml'),'utf8');
     assert.match(updated,/search: false/); assert.match(updated,/fetch: false/); assert.match(updated,/unrelated-plugin/);
@@ -73,13 +74,21 @@ test('complete installer, repeat install, verification, launcher inheritance and
     await run(process.execPath,[join(config.installDir,'scripts','launch.mjs'),configPath,'--no-open'],{env,capture:true});
     const launch=JSON.parse(await readFile(join(dshHome,'launch-result.json'),'utf8'));
     assert.deepEqual(launch,{args:['--profile','SourceFerry','--no-open'],tokenPresent:true,fetchProvider:'local-crawl4ai-fetch',searchProvider:null});
-    await run(process.execPath,[installer],{env,capture:true});
+    await run(process.execPath,[installer,'--disable-native'],{env,capture:true});
+    assert.equal(await readFile(join(profileDir,'cordis.patch.yml'),'utf8'),updated);
+    const ownershipPath=join(dshHome,'sourceferry','profiles','SourceFerry','uninstall-ownership.json');
+    await run(process.execPath,[installer,'--keep-native'],{env,capture:true});
+    assert.equal(JSON.parse(await readFile(configPath,'utf8')).keepNative,true);
+    const keptPatch=await readFile(join(profileDir,'cordis.patch.yml'),'utf8');
+    assert.doesNotMatch(keptPatch,/search: false/); assert.doesNotMatch(keptPatch,/fetch: false/);
+    await assert.rejects(readFile(ownershipPath),{code:'ENOENT'});
+    await run(process.execPath,[installer,'--disable-native'],{env,capture:true});
     assert.equal(await readFile(join(profileDir,'cordis.patch.yml'),'utf8'),updated);
     const beforePackage=await readFile(join(profileDir,'package.json'),'utf8');
-    await assert.rejects(run(process.execPath,[installer],{env:{...env,SOURCEFERRY_TEST_OVERRIDE:'true'},capture:true}));
+    await assert.rejects(run(process.execPath,[installer,'--disable-native'],{env:{...env,SOURCEFERRY_TEST_OVERRIDE:'true'},capture:true}));
     assert.equal(await readFile(join(profileDir,'package.json'),'utf8'),beforePackage);
     assert.equal(await readFile(join(profileDir,'cordis.patch.yml'),'utf8'),updated);
-    assert.equal((await readdir(join(dshHome,'sourceferry','backups'))).length,3);
+    assert.equal((await readdir(join(dshHome,'sourceferry','backups'))).length,5);
     const lateManifest=JSON.parse(await readFile(join(profileDir,'package.json'),'utf8'));
     lateManifest.dependencies['later-plugin']='^2.0.0'; lateManifest.custom={recent:'keep'};
     lateManifest.dsh.profile.bundles.push('later-plugin');
@@ -96,8 +105,15 @@ test('complete installer, repeat install, verification, launcher inheritance and
     assert.equal(await readFile(join(profileDir,'later-user-file.txt'),'utf8'),'keep this file');
     const finalPatch=await readFile(join(profileDir,'cordis.patch.yml'),'utf8');
     assert.match(finalPatch, /\[\]/);
+    assert.doesNotMatch(finalPatch,/search: false/); assert.doesNotMatch(finalPatch,/fetch: false/);
     await assert.rejects(readFile(configPath),{code:'ENOENT'});
     assert.ok(await readFile(join(config.installDir,'package.json')));
     const again=await run(process.execPath,[uninstaller],{env,capture:true}); assert.match(again.stdout,/already uninstalled/);
+    await run(process.execPath,[installer,'--keep-native'],{env,capture:true});
+    assert.equal(JSON.parse(await readFile(configPath,'utf8')).keepNative,true);
+    const nativeKeptPatch=await readFile(join(profileDir,'cordis.patch.yml'),'utf8');
+    assert.doesNotMatch(nativeKeptPatch,/search: false/); assert.doesNotMatch(nativeKeptPatch,/fetch: false/);
+    await run(process.execPath,[uninstaller],{env,capture:true});
+    assert.equal(await readFile(join(profileDir,'cordis.patch.yml'),'utf8'),nativeKeptPatch);
   } finally {server.closeAllConnections(); server.close();}
 });

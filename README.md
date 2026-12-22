@@ -7,14 +7,14 @@ Two independently switchable [DeepSeek Harness](https://github.com/deepseek-ai/d
 | Search | `SourceFerry_search` | `local-web-search` | `local-crawl4ai-search` | `POST /search` |
 | Fetch | `SourceFerry_fetch` | `local-web-fetch` | `local-crawl4ai-fetch` | `POST /fetch` |
 
-The default installer replaces native `web_search` and `web_fetch` in the selected profile. SourceFerry handles SearXNG discovery and Crawl4AI browser rendering; the Harness computer needs no Docker or Chromium for these plugins.
+During installation you choose whether to disable DSH's native `web_search` and `web_fetch` in the selected profile; the default is to keep them enabled. SourceFerry handles SearXNG discovery and Crawl4AI browser rendering; the Harness computer needs no Docker or Chromium for these plugins.
 
 ## Requirements
 
-- Node.js **24 or newer**, with npm, on Linux, macOS or Windows. For WSL, run the Linux installer inside WSL.
+- Node.js **24.22.3 or newer in the 24.x line, or 26.13.1 or newer**, with npm, on Linux, macOS or Windows. For WSL, run the Linux installer inside WSL.
 - A running SourceFerry gateway, its reachable URL and its existing `LOCAL_WEB_API_TOKEN`. Install the gateway separately using its own installer.
 - Internet access to the npm registry for installation and to the gateway for tool calls.
-- Harness **`0.2.0-rc.2`**. If `dsh` is absent, the installer installs that version under your Harness home without changing global packages. An existing different version is rejected to avoid an unverified profile migration.
+- Harness in the **`^0.3.0-rc.3`** range, the compatibility range declared by the plugins (`engines.dsh: ^0.3.0-rc.3`) and tested on `0.3.0-rc.3`. If `dsh` is absent, the installer installs `0.3.0-rc.3` under your Harness home without changing global packages. An existing version outside that range is rejected to avoid an unverified profile migration.
 
 ## Install with one command
 
@@ -32,16 +32,20 @@ Windows PowerShell:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The installer prompts for the gateway URL and existing token. **Token input is hidden.** If SourceFerry runs on a server or VM, enter its reachable LAN address, such as `http://192.168.1.20:8080`; use `localhost` only when the gateway runs on the Harness computer. Installation does not require your DeepSeek model API key; configure Harness's model authentication when you launch it.
+The installer prompts for the gateway URL and existing token. **Token input is hidden.** It also asks:
+
+> Disable DSH native web search and fetch (`web_search`/`web_fetch`)? `[y/N]`
+
+Press Enter or answer `no` to keep DSH's native web tools enabled alongside the SourceFerry tools. Answer `yes` to disable the native search/fetch flags in the selected profile. If SourceFerry runs on a server or VM, enter its reachable LAN address, such as `http://192.168.1.20:8080`; use `localhost` only when the gateway runs on the Harness computer. Installation does not require your DeepSeek model API key; configure Harness's model authentication when you launch it.
 
 The installer:
 
 1. Checks gateway health and authenticated search and fetch responses. Fetch verification uses `https://example.com/` as a neutral control page.
 2. Installs pinned plugin dependencies into a permanent directory and prepares pnpm if needed.
-3. Installs the pinned Harness CLI if missing and checks its exact version.
+3. Installs the pinned Harness CLI if missing and checks that the CLI version is within the supported `^0.3.0-rc.3` range.
 4. Validates both plugins using Harness's real schema compiler and executes both tools against the gateway.
 5. Backs up profile files, then adds both plugin bundles with `dsh plugin --profile SourceFerry add .`.
-6. Disables every native web tool instance by preserving each complete effective preset configuration and changing its search/fetch flags.
+6. If you chose to disable native tools, disables every native web tool instance by preserving each complete effective preset configuration and changing its search/fetch flags. If you chose to keep them, leaves native search/fetch enabled; when reinstalling that choice restores native switches SourceFerry previously disabled without overwriting later user edits.
 7. Checks the composed profile and writes a private configuration, installation report and launch wrapper.
 
 On a profile-update failure, it restores the backed-up profile files and attempts to reconcile dependencies. Reinstallation reuses saved credentials and creates a fresh installation directory and backup. Keep the permanent installation directories: Harness links to them. Fully quit any running Harness instance before installation.
@@ -78,6 +82,7 @@ The wrapper loads credentials before starting `dsh`, pins `DSH_WEB_FETCH_PROVIDE
 
 ```bash
 bash ./install.sh --profile SourceFerry --gateway-url http://192.168.1.20:8080
+bash ./install.sh --disable-native
 bash ./install.sh --keep-native
 bash ./install.sh --verify
 bash ./install.sh --help
@@ -85,14 +90,15 @@ bash ./install.sh --help
 
 ```powershell
 .\install.ps1 -Profile SourceFerry -GatewayUrl http://192.168.1.20:8080
+.\install.ps1 -DisableNative
 .\install.ps1 -KeepNative
 .\install.ps1 -Verify
 .\install.ps1 -Help
 ```
 
-`--keep-native` leaves the current native-tool configuration intact; it does not re-enable previously disabled tools. Custom profiles must provide the `tools` and `web` services. The installer creates the default `SourceFerry` profile from Harness's shipped `web` template when it is missing. Your existing `web` profile is preserved. For `desktop`, initialize the application once and fully quit it before installation; use its matching CLI and the generated launcher.
+`--disable-native` skips the prompt and disables native `web_search` and `web_fetch`. `--keep-native` skips the prompt and keeps them enabled; on a reinstall it restores native switches SourceFerry disabled in a previous installation, preserving later user edits. If neither flag is supplied, an interactive install prompts and defaults to No; a non-interactive install fails with an instruction to pass one of the flags. On a reinstall the prompt reports whether native tools are currently enabled or disabled, but still defaults to No, so pressing Enter re-enables native tools if they were previously disabled. Custom profiles must provide the `tools` and `web` services. The installer creates the default `SourceFerry` profile from Harness's shipped `web` template when it is missing. Your existing `web` profile is preserved. For `desktop`, initialize the application once and fully quit it before installation; use its matching CLI and the generated launcher.
 
-For unattended installation, set `LOCAL_WEB_GATEWAY_URL` and `LOCAL_WEB_API_TOKEN` in the environment before invoking the same command. Use your environment's secret store or a private shell prompt for the token. Do not place it in command arguments, Git files, screenshots or logs. `LOCAL_WEB_TIMEOUT_MS` optionally overrides the default 600,000 ms request timeout.
+For unattended installation, set `LOCAL_WEB_GATEWAY_URL` and `LOCAL_WEB_API_TOKEN` in the environment before invoking the same command, and pass `--disable-native` or `--keep-native` so installation never waits for the native-tool prompt. Use your environment's secret store or a private shell prompt for the token. Do not place it in command arguments, Git files, screenshots or logs. `LOCAL_WEB_TIMEOUT_MS` optionally overrides the default 600,000 ms request timeout.
 
 ## Use the tools
 
@@ -148,7 +154,7 @@ DSH_HOME must select the home used for installation. For another profile, use `-
 
 **Selective removal is the only uninstall mode.** The script edits the current configuration and removes only SourceFerry registrations, its private gateway configuration, reports, launcher and its two profile dependency registrations and links. Other plugins, profiles, settings, files and dependencies remain in place, including additions made after installation or a reinstall. The profile directory, other lockfile entries and package-manager dependency store remain in place.
 
-Installer changes to native web preferences are undone field by field only where the current value still equals the value written by SourceFerry. Subsequent user changes and newly created profiles are preserved. If ownership cannot be established, the preference is left unchanged.
+If you chose to disable native tools during installation, uninstall restores the native `web_search` and `web_fetch` settings SourceFerry changed, field by field. It removes an installer-created override when that override is unchanged and the original profile had none; if the row contains later user edits, it restores only the native search/fetch fields SourceFerry owns. A field is restored only where its current value still equals the value written by SourceFerry; subsequent user edits to native settings and newly created profiles are preserved. If you chose to keep native tools enabled, uninstall leaves those settings untouched. If ownership cannot be established, the preference is left unchanged.
 
 Managed CLIs, shared runtime/dependency directories and private installation backups are retained: another plugin or launcher may now use them. Removed SourceFerry files are moved to a private recovery directory under `sourceferry/uninstall-recovery`; only the changes made by the current uninstall are rolled back if it fails. Backups are never applied to the user environment during uninstall. Running uninstall again is harmless.
 

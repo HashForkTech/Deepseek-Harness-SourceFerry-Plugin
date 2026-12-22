@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { apply as applySearch } from '../plugins/local-web-search/index.js';
 import { apply as applyFetch } from '../plugins/local-web-fetch/index.js';
 import { assertSupportedJsonSchema, validateJsonSchemaValue, ToolRuntime } from '@deepseek-ai/dsh-tools';
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import * as searchModule from '../plugins/local-web-search/index.js';
 import * as fetchModule from '../plugins/local-web-fetch/index.js';
 import { Context } from '@deepseek-ai/cordis';
@@ -26,7 +27,7 @@ test('both plugins compile with real Harness schemas and dispatch through HTTP, 
   process.env.LOCAL_WEB_API_TOKEN = 'fixture-only-token';
   process.env.DSH_WEB_SEARCH_PROVIDER = 'native-search'; process.env.DSH_WEB_FETCH_PROVIDER = 'native-fetch';
   try {
-    const web = new WebRuntime(ctx);
+    const web = new WebRuntime(ctx, { searchProvider: { get: () => undefined }, fetchProvider: { get: () => undefined } });
     applySearch({ tools: { register: tool => tools.set(tool.name, tool) }, web });
     applyFetch({ tools: { register: tool => tools.set(tool.name, tool) }, web });
     assert.deepEqual([...tools.keys()], ['SourceFerry_search','SourceFerry_fetch']);
@@ -57,6 +58,7 @@ test('real Cordis activation supports independent disposal of tools and provider
   try {
     ctx.provide('systemPrompt',{tools:()=>()=>{}});
     await ctx.plugin(ToolRuntime);
+    ctx.tools.setRoot(new NativeToolRegistry());
     await ctx.plugin(WebRuntime,{searchProvider:'local-crawl4ai-search',fetchProvider:'local-crawl4ai-fetch'});
     const search=await ctx.plugin(searchModule), fetched=await ctx.plugin(fetchModule);
     assert.ok(ctx.tools.get('SourceFerry_search')); assert.ok(ctx.tools.get('SourceFerry_fetch'));

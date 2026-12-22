@@ -8,14 +8,47 @@ import { createGateway, gatewaySettings } from '../shared/gateway.mjs';
 import { findCommand, run } from './process.mjs';
 import { recordOwned, sealCheckpoint } from './restore.mjs';
 
-export const HARNESS_VERSION = '0.2.0-rc.2';
+export const HARNESS_VERSION = '0.3.0-rc.3';
+export const DSH_COMPATIBLE_RANGE = '^0.3.0-rc.3';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const profileFiles = ['package.json', 'cordis.patch.yml', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'];
 const exists = async path => { try { await access(path, constants.F_OK); return true; } catch { return false; } };
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 
+function parseSemver(value) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value);
+  if (!match) return undefined;
+  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), prerelease: match[4] ? match[4].split('.') : [] };
+}
+
+function compareSemver(a, b) {
+  for (const key of ['major', 'minor', 'patch']) if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1;
+  if (!a.prerelease.length && !b.prerelease.length) return 0;
+  if (!a.prerelease.length) return 1;
+  if (!b.prerelease.length) return -1;
+  for (let i = 0; i < Math.max(a.prerelease.length, b.prerelease.length); i++) {
+    const x = a.prerelease[i], y = b.prerelease[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const xNumber = /^\d+$/.test(x), yNumber = /^\d+$/.test(y);
+    if (xNumber && yNumber) { if (Number(x) !== Number(y)) return Number(x) < Number(y) ? -1 : 1; }
+    else if (xNumber !== yNumber) return xNumber ? -1 : 1;
+    else if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+// Matches the plugin manifests' engines.dsh `^0.3.0-rc.3` range.
+export function isCompatibleDshVersion(value) {
+  if (typeof value !== 'string') return false;
+  const version = parseSemver(value.trim()), minimum = parseSemver(HARNESS_VERSION);
+  if (!version || !minimum || version.major !== minimum.major || version.minor !== minimum.minor) return false;
+  if (version.prerelease.length && version.patch !== minimum.patch) return false;
+  return compareSemver(version, minimum) >= 0;
+}
+
 export function parseArgs(args) {
-  const options = { profile: 'SourceFerry', keepNative: false, verify: false, help: false };
+  const options = { profile: 'SourceFerry', keepNative: false, disableNative: false, verify: false, help: false };
   for (let i = 0; i < args.length; i++) {
     const argument = args[i];
     if (argument === '--profile' || argument === '--gateway-url') {
@@ -23,10 +56,12 @@ export function parseArgs(args) {
       if (!value || value.startsWith('--')) throw new Error(`Missing value for ${argument}.`);
       options[argument === '--profile' ? 'profile' : 'gatewayUrl'] = value;
     } else if (argument === '--keep-native') options.keepNative = true;
+    else if (argument === '--disable-native') options.disableNative = true;
     else if (argument === '--verify') options.verify = true;
     else if (argument === '--help' || argument === '-h') options.help = true;
     else throw new Error(`Unknown option: ${argument}`);
   }
+  if (options.keepNative && options.disableNative) throw new Error('Use either --keep-native or --disable-native, not both.');
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(options.profile)) throw new Error('Profile must use letters, numbers, hyphens or underscores.');
   return options;
 }
@@ -72,6 +107,28 @@ async function prompt(label, { secret = false } = {}) {
   } finally { process.stdin.setRawMode(wasRaw); process.stdin.pause(); }
 }
 
+export async function askDisableNative({ input = process.stdin, output = process.stdout, previousKeepNative } = {}) {
+  if (previousKeepNative === true) output.write('Native web search and fetch are currently enabled.\n');
+  if (previousKeepNative === false) output.write('Native web search and fetch are currently disabled by SourceFerry.\n');
+  const reader = createInterface({ input, output });
+  try {
+    while (true) {
+      const answer = (await reader.question('Disable DSH native web search and fetch (web_search/web_fetch)? [y/N] ')).trim().toLowerCase();
+      if (answer === 'y' || answer === 'yes') return true;
+      if (answer === '' || answer === 'n' || answer === 'no') return false;
+      output.write('Please answer yes or no.\n');
+    }
+  } finally { reader.close(); }
+}
+
+export async function resolveNativeChoice(options, { interactive = Boolean(process.stdin.isTTY), previousKeepNative, ask = askDisableNative } = {}) {
+  if (options.keepNative && options.disableNative) throw new Error('Use either --keep-native or --disable-native, not both.');
+  if (options.keepNative) return true;
+  if (options.disableNative) return false;
+  if (!interactive) throw new Error('Choose whether to disable native web search and fetch: pass --disable-native or --keep-native for unattended installation.');
+  return !(await ask({ previousKeepNative }));
+}
+
 async function backupProfile(profileDir, backupDir) {
   await mkdir(backupDir, { recursive: true, mode: 0o700 });
   const present = [];
@@ -93,10 +150,13 @@ async function restoreProfile(profileDir, backupDir) {
 export async function main(args = process.argv.slice(2)) {
   const options = parseArgs(args);
   if (options.help) {
-    console.log('SourceFerry plugin installer\nUsage: node scripts/install.mjs [--profile SourceFerry] [--gateway-url URL] [--keep-native] [--verify]\nCredentials: LOCAL_WEB_GATEWAY_URL and LOCAL_WEB_API_TOKEN; otherwise prompted (token hidden).\nRequires Node.js 24+ and npm. Installs pinned Harness if dsh is absent; an existing different version is rejected.');
+    console.log(`SourceFerry plugin installer\nUsage: node scripts/install.mjs [--profile SourceFerry] [--gateway-url URL] [--disable-native | --keep-native] [--verify]\nCredentials: LOCAL_WEB_GATEWAY_URL and LOCAL_WEB_API_TOKEN; otherwise prompted (token hidden).\nInteractive installs ask whether to disable native web_search and web_fetch (default No; reinstalls mention the current state but still default to No). Unattended installs must pass --disable-native or --keep-native.\nRequires Node.js 24.22.3+ or 26.13.1+ and npm. Installs pinned Harness ${HARNESS_VERSION} if dsh is absent; an existing version outside ${DSH_COMPATIBLE_RANGE} is rejected.`);
     return;
   }
-  if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('Node.js 24+ is required.');
+  const [nodeMajor, nodeMinor, nodePatch] = process.versions.node.split('.').map(Number);
+  const supportedNode = (nodeMajor === 24 && (nodeMinor > 22 || (nodeMinor === 22 && nodePatch >= 3)))
+    || (nodeMajor >= 26 && (nodeMajor > 26 || nodeMinor > 13 || (nodeMinor === 13 && nodePatch >= 1)));
+  if (!supportedNode) throw new Error('Node.js 24.22.3+ or 26.13.1+ is required.');
   const configuredHome = process.env.DSH_HOME?.trim();
   const dshHome = configuredHome ? resolve(configuredHome === '~' ? homedir() : configuredHome.replace(/^~[\\/]/, `${homedir()}/`)) : join(homedir(), '.dsh');
   const base = join(dshHome, 'sourceferry');
@@ -117,6 +177,7 @@ export async function main(args = process.argv.slice(2)) {
     console.log('Gateway, plugin dispatch and effective profile verified.');
     return;
   }
+  options.keepNative = await resolveNativeChoice(options, { previousKeepNative: previous?.keepNative });
   const env = { ...process.env,
     LOCAL_WEB_GATEWAY_URL: options.gatewayUrl ?? process.env.LOCAL_WEB_GATEWAY_URL ?? previous?.env.LOCAL_WEB_GATEWAY_URL ?? await prompt('SourceFerry gateway URL (for example http://192.168.1.20:8080): '),
     LOCAL_WEB_API_TOKEN: process.env.LOCAL_WEB_API_TOKEN ?? previous?.env.LOCAL_WEB_API_TOKEN ?? await prompt('Existing gateway API token (hidden): ', { secret: true }),
@@ -154,8 +215,9 @@ export async function main(args = process.argv.slice(2)) {
     dsh = join(harnessDir, 'node_modules', '.bin', process.platform === 'win32' ? 'dsh.cmd' : 'dsh');
   }
   const version = await run(dsh, ['--version'], { env, capture: true });
-  if (!new RegExp(`(?:^|\\s)${HARNESS_VERSION.replaceAll('.', '\\.')}\\s*$`).test(version.stdout.trim())) {
-    throw new Error(`This package requires dsh ${HARNESS_VERSION}. Select that CLI version before installing.`);
+  const detectedVersion = version.stdout.trim();
+  if (!isCompatibleDshVersion(detectedVersion)) {
+    throw new Error(`This package requires dsh ${DSH_COMPATIBLE_RANGE}. Select a compatible CLI version before installing (detected: ${detectedVersion || 'unknown'}).`);
   }
   let toolingBin;
   try { await findCommand('pnpm'); } catch {
@@ -171,6 +233,7 @@ export async function main(args = process.argv.slice(2)) {
   console.log('Verifying real plugin schemas, registration and gateway calls...');
   await verifyPlugins(env);
   const { disableNativeTools, checkEffectiveTools } = await import(pathToFileURL(join(installDir, 'scripts/profile.mjs')));
+  const { removeSourceFerryPatch } = await import(pathToFileURL(join(installDir, 'scripts/remove-profile.mjs')));
   // Initialize a new named profile from the shipped web template, never from a user's web profile.
   if (!await exists(profileDir) && options.profile !== 'web' && options.profile !== 'desktop') {
     await run(dsh, ['--profile', options.profile, '--from-default-profile', 'web', '--dump-default-config'], { env, capture: true });
@@ -185,15 +248,24 @@ export async function main(args = process.argv.slice(2)) {
       await run(dsh, ['plugin', '--profile', options.profile, 'add', '.'], { cwd: join(installDir, 'plugins', plugin), env });
     }
     const before = await run(dsh, ['--profile', options.profile, '--dump-config'], { env, capture: true });
+    const patchFile = join(profileDir, 'cordis.patch.yml');
+    const current = await exists(patchFile) ? await readFile(patchFile, 'utf8') : '[]\n';
     if (!options.keepNative) {
-      const patchFile = join(profileDir, 'cordis.patch.yml');
-      const current = await exists(patchFile) ? await readFile(patchFile, 'utf8') : '[]\n';
       const ownershipPath = join(base, 'profiles', options.profile, 'uninstall-ownership.json');
       const ownership = await exists(ownershipPath) ? await readJson(ownershipPath) : { beforePatch: current, beforeEffective: before.stdout };
       const update = disableNativeTools(current, before.stdout);
       await privateFile(ownershipPath, JSON.stringify({ ...ownership, afterPatch: update.text }, null, 2));
       await privateFile(patchFile, update.text);
       console.log(`Disabled ${update.count} native web plugin instances, preserving complete preset configurations.`);
+    } else if (previousOwnership !== null) {
+      const ownership = JSON.parse(previousOwnership);
+      const restored = removeSourceFerryPatch(current, {
+        beforePatch: ownership.beforePatch ?? '[]\n', afterPatch: ownership.afterPatch ?? null,
+        beforeEffective: ownership.beforeEffective ?? null, removeSourceFerry: false
+      });
+      if (restored !== current) await privateFile(patchFile, restored);
+      await rm(ownershipPath, { force: true });
+      console.log('Kept native web search and fetch enabled and restored SourceFerry-owned native switches.');
     }
     const after = await run(dsh, ['--profile', options.profile, '--dump-config'], { env, capture: true });
     checkEffectiveTools(after.stdout, options);
@@ -214,7 +286,7 @@ export async function main(args = process.argv.slice(2)) {
       await writeFile(launcher, `#!/usr/bin/env bash\nexec ${quote(process.execPath)} ${quote(launchScript)} ${quote(configPath)} "$@"\n`, { mode: 0o755 });
     }
     await privateFile(join(base, 'profiles', options.profile, 'installation-report.json'), JSON.stringify({
-      installedAt: new Date().toISOString(), harnessVersion: HARNESS_VERSION, profile: options.profile,
+      installedAt: new Date().toISOString(), harnessVersion: detectedVersion, profile: options.profile,
       gateway: { health: true, search: true, fetch: true }, plugins: { schemas: true, dispatch: true }, effectiveProfile: true,
       backupDir, launcher: process.platform === 'win32' ? `${launcher}.cmd` : launcher
     }, null, 2));

@@ -5,9 +5,16 @@
   "type": "module",
   "main": "index.js",
   "license": "MIT",
-  "dsh": { "bundle": { "patch": "cordis.patch.yml" } },
+  "dsh": {
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    }
+  },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-web": "0.2.0-rc.2"
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-web": "0.3.0-rc.3"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.3"
   }
 }
